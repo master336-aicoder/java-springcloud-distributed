@@ -96,47 +96,168 @@ Spring Cloud 不是单个框架，而是**一套微服务基础设施的规范�
 
 微服务实例的网络地址是**动态**的（扩缩容、重启、迁移），硬编码地址不可行。注册中心维护"服务名 → 实例列表"的映射：提供者启动时注册、定期心跳续约；消费者按服务名查询并调用。它解决了服务寻址、健康检查、动态扩缩容感知三个问题。
 
-### 2.2 CAP 定理与注册中心的本质取舍
+### 2.2 CAP 定理的精确含义与常见误解
 
-CAP 定理（Brewer）指出：分布式系统无法同时满足 **C（一致性，所有节点看到相同数据）**、**A（可用性，每个请求都得到响应）**、**P（分区容错，网络分区时仍运行）**，三者只能取其二。分布式系统必须选 P，于是注册中心的抉择落在 **CP 还是 AP**：
+#### 2.2.1 三个字母的严格定义
 
-- **CP（如 ZooKeeper）**：保证强一致，但网络分区时，若可用节点不过半则**拒绝服务**。对注册中心而言，这意味着"服务发现不可用"，代价高。
-- **AP（如 Eureka）**：优先可用性，分区时各节点仍可注册/查询，接受短暂的数据不一致。注册中心场景下，实例列表短暂不一致是可接受的——客户端有本地缓存 + 心跳补偿机制。
+CAP 定理源于 Eric Brewer 2000 年的猜想，2002 年由 Seth Gilbert 与 Nancy Lynch 给出严格证明（*Brewer's Conjecture and the Feasibility of Consistent, Available, Partition-Tolerant Web Services*）。证明中的定义比日常口语严谨得多：
+
+- **C（Consistency，一致性）**：这里的 C 特指**线性一致性（linearizability）**——"所有节点在同一时刻看到相同的数据，一次读必须返回最近一次写的结果"。注意它比"数据最终一样"要强得多。
+- **A（Availability，可用性）**：**每一个非失败节点收到的请求都必须返回一个非错误响应**——不要求正确，但必须响应。"返回 500"在 CAP 的定义里也算"不可用"（因为没给出有意义的响应）。
+- **P（Partition tolerance，分区容错）**：**网络发生分区（节点间消息丢失或延迟无限期）时，系统仍能继续运行**。
+
+定理的结论：在**存在网络分区**的前提下，无法同时保证强一致性与可用性——三者最多取其二。
+
+#### 2.2.2 "三选二"是最常见的误读
+
+流行说法"CAP 三选二，随便放弃一个"是**不准确**的，至少有两处误导：
+
+1. **P 不是可选项，而是前提**。分布式系统的节点跑在不同机器上，网络分区迟早发生——这不是"要不要容忍"的选择题。真正的抉择是：**当分区发生时，你选择保 C 还是保 A**。所以更准确的表述是"分区时，在 C 和 A 之间二选一"。
+2. **没有分区时，C 和 A 可以同时满足**。CAP 只约束"分区期间"的行为。一个平时既一致又可用的系统完全可能——大多数系统绝大多数时间就处在没有分区的状态。
+
+下面是分区发生时的**具体推演**。假设注册中心有两个节点 N1、N2，中间网络断开，此时一个写请求（服务 A 注册）到达 N1：
+
+| 选择 | N1 的行为 | 结果 | 代价 |
+|---|---|---|---|
+| **保 C（CP）** | 因无法同步到 N2，拒绝注册或阻塞等待 | N1、N2 数据始终一致 | 分区期间一部分写请求失败 → 服务无法注册、发现不可用 |
+| **保 A（AP）** | 接受注册，写入本地，异步往后同步 | 每个节点都能响应请求 | N1 有服务 A、N2 没有 → 不同客户端看到的实例列表不同（短暂不一致） |
+
+**对注册中心这个具体场景，AP 的代价明显更小**：短暂的实例列表不一致，最多导致个别请求打到已下线的实例（重试即可）；而 CP 在分区期间直接拒绝服务注册/查询，会导致大规模调用失败。这就是 Eureka、Nacos（默认）选择 AP 的根本原因。
 
 ![CAP 取舍对比](images/14-cap-tradeoff.png)
 
-### 2.3 Nacos 的双模一致性：AP 与 CP 共存
+#### 2.2.3 CAP 没说完的另一半：PACELC
 
-Nacos 的独特之处是**同时支持 AP 和 CP**，按数据类型的语义选择不同协议（官方 `Nacos 一致性协议` 文档明确说明）：
+CAP 只讨论"分区时"的取舍，却没回答"系统正常运行时"的取舍。2012 年 Daniel Abadi 提出 **PACELC**：**If there is Partition, choose between Availability and Consistency; Else (正常运行), choose between Latency and Consistency**。
+
+- **分区时**：AP 系统选 A，CP 系统选 C（这就是 CAP）。
+- **正常时**：即使没有分区，强一致也需要跨节点协调（如多数派确认），会增加延迟。追求低延迟就要放宽一致性（如异步复制、读本地副本）。
+
+PACELC 解释了为什么像 Nacos 这样"AP 的注册中心"在配置中心场景又要选 CP：不同数据对"一致性 vs 延迟/可用性"的偏好不同。它是对 CAP 的重要补充，也是理解 Nacos 双模设计的钥匙。
+
+> **一句话总结**：CAP 不是一个"系统标签"，而是**分区时对具体数据的取舍策略**。同一个系统对不同数据可以做出不同选择——Nacos 正是如此。
+
+### 2.3 Eureka 如何实现 AP：Peer Replication 与自我保护
+
+理解 Eureka 的 AP，必须看它三个相互配合的机制（均来自 Netflix 官方 Wiki）。
+
+#### 2.3.1 客户端缓存 + 心跳：把可用性做到骨子里
+
+按 Netflix 官方 *Eureka at a glance* 的描述：服务**每 30 秒**发送一次心跳续约；若连续多次无法续约，约 **90 秒**后被从注册表剔除；客户端**每 30 秒**拉取一次注册表。最关键的一句官方表述是：
+
+> "Eureka clients are built to handle the failure of one or more Eureka servers. Since Eureka clients have the registry cache information in them, **they can operate reasonably well, even when all of the eureka servers go down**."
+
+即客户端本地缓存了注册表，**即使所有 Eureka Server 全部宕机，服务间调用仍能基于本地缓存继续**——这正是 AP 可用性在客户端侧的落地：注册中心故障不立即演变成业务故障。
+
+#### 2.3.2 Peer-to-Peer 复制：无主、最终一致
+
+Eureka 集群是**去中心化的对等复制**（*Understanding Eureka Peer to Peer Communication* 官方原文）：
+
+> "all of the operations that is performed on the server is replicated to all of the peer nodes... If an operation fails for some reason, the information is reconciled on the next heartbeat."
+
+- 没有 master/leader，每个节点都可接受读写；注册、续约操作异步复制到所有 peer。
+- 复制失败不回滚、不阻塞，靠后续心跳**对账（reconcile）**补齐——这是典型的最终一致。
+- 节点启动时从邻居拉取全量注册表；若拉不到会等几分钟让客户端重新注册，期间不提供不完整数据。
+
+官方甚至坦承分区的代价：
+
+> "during the network outages... there is a possibility of **clients having different views of the servers** during that time."
+
+即分区期间不同客户端可能看到不同的服务列表，网络恢复后自动 correcting——这就是 AP 接受短暂不一致的诚实写照。
+
+#### 2.3.3 自我保护模式：一个被普遍误传的机制
+
+这是**最值得澄清**的知识点。中文资料常写"15 分钟内超过 85% 的客户端节点都没有心跳就触发自我保护"——这个说法不准确。Netflix 官方 *Server Self Preservation Mode* 与 Peer-to-Peer 文档的准确表述是：
+
+> "If any time, the renewals falls **below the percent configured** for that value (**below 85% within 15 mins**), the server stops expiring instances to protect the current instance registry information."
+>
+> "It is when **> 15% of the current registry** is in this later state, that self preservation will be enabled."
+
+正确理解：**当续约率跌破期望值的 85%（即超过 15% 的实例未能按时续约）时**进入自我保护，此时 **Server 停止剔除任何实例**（哪怕确实有实例真的挂了）。触发条件可配 `eureka.renewalPercentThreshold`（默认 0.85），关闭用 `eureka.enableSelfPreservation=false`。
+
+设计意图是保护"网络抖动导致的大规模误摘除"——宁可保留一些已下线实例（调用方快速超时重试即可），也不因误判清空注册表。这又是 AP 取舍的体现。
+
+> ⚠️ 注意区分：是"续约率**低于** 85%"（约 15% 失联），而非"85% 客户端**失联**"。两者含义天差地别——后者要严苛得多。开发环境中为了快速看到实例下线，可临时关闭自我保护；生产环境应保持开启。
+
+### 2.4 Nacos 的双模一致性：AP 与 CP 共存
+
+Nacos 的独特之处是**同一个系统内同时支持 AP 和 CP**，按数据的语义选择不同协议。Nacos 官方技术博客给出了一张清晰的映射（这也是对 PACELC 的实践）：
 
 | 数据/场景 | 一致性模型 | 一致性协议 | 原因 |
 |---|---|---|---|
 | 临时实例（默认） | AP | Distro（自研，最终一致） | 心跳可自动补偿，优先保证注册发现可用 |
-| 持久化实例 | CP | JRaft（Raft 改造） | 数据由服务端直接创建，需强一致 |
-| 配置中心（内置 Derby 无外部 DB） | CP | JRaft | 配置变更需各节点一致 |
+| 持久化实例 | CP | JRaft（Raft 改造） | 数据由服务端直接创建，需跨节点强一致 |
+| 配置中心（内置 Derby，无外部 DB） | CP | JRaft | 配置变更需各节点一致，仅便于本地运行 |
+| 配置中心（外置 DB） | 偏 AP | 写库后通知各节点拉取 + 读写分离 | 靠 DB 保证一致，用读写分离保可用 |
+| 异地多活 | AP | Distro | 跨机房优先可用性 |
 
-关键机制：
+#### 2.4.1 Distro：临时实例的 AP 协议
 
-- **临时实例（ephemeral=true，默认）**：客户端心跳续约，实例下线或心跳过期后自动摘除；数据丢失可通过心跳快速补偿，因此适合 AP。
-- **持久化实例（ephemeral=false）**：实例作为持久资源由服务端保存，需跨节点强一致，走 CP。
-- **不能在同一 Service 下混用临时与持久实例**（`ephemeral` 是 Service 级语义）。
-- Nacos 2.x 默认注册中心为 AP 模式，能替代 Eureka，并支持多机房容灾；CP 模式不支持双机房容灾。
+Nacos 官方博客明确："AP 是通过 Nacos 自研的 `Distro` 协议来保证的，CP 是通过 `JRaft` 协议来保证的。" Distro 被官方描述为"集 Gossip + Eureka 协议的优点并加以优化"，其六大机制体现了 AP 的设计哲学：
 
-### 2.4 Eureka 与 Nacos 的取舍总结
+1. **平等机制**：每个节点平等，都可接受写请求（类似 Eureka 的无主）。
+2. **异步复制机制**：写请求先更新本地，开启 **1 秒延迟任务**异步同步给其他节点（最终一致，不阻塞写）。
+3. **路由转发机制**：写请求按数据归属路由，不属于自己的转发给负责节点。
+4. **本地读机制**：每个节点保存全量数据，读请求直接本地响应——"当脑裂发生时，Nacos 的节点也能**正常返回数据，即使数据可能不一致**，网络恢复后通过健康检查或数据校验达到一致"。
+5. **健康检查机制**：各节点只负责自己的客户端，定期检查状态维持最终一致。
+6. **新节点同步机制**：新节点启动时向其他节点全量拉取数据，随后定期校验（v1 用 md5 checksum，v2 改用健康检查）。
 
-| 维度 | Eureka | Nacos |
+与 Eureka 一样，分区/脑裂时 Nacos 选择"继续返回可能不一致的数据"——这是 AP 的又一次落地。
+
+#### 2.4.2 JRaft：持久化实例与配置的 CP
+
+- **持久化实例（ephemeral=false）**：不需要客户端心跳，不会被自动摘除，实例宕机只被标记为不健康；作为持久资源需跨节点强一致，故走 JRaft。
+- **配置数据（无外部 DB）**：Nacos 节点间内存数据用 JRaft 保持一致。
+- 一个 Service 下**不能混用**临时与持久实例（`ephemeral` 是 Service 级语义）。
+
+> 版本提示：Nacos 2.x 注册中心默认为 AP 模式（临时实例），能替代 Eureka 并支持多机房容灾；CP 模式（持久实例）不支持双机房容灾。本文实测的 `ephemeral=True` 即 AP 路径。
+
+### 2.5 Eureka vs Nacos 全面对比与选型
+
+#### 2.5.1 多维度对比
+
+| 维度 | Eureka（Netflix） | Nacos（Alibaba） |
 |---|---|---|
-| 一致性 | AP（纯临时实例） | AP + CP 可切换 |
-| 一致性协议 | 自研复制（Peer Replication） | Distro（AP）/ JRaft（CP） |
-| 健康检查 | 客户端心跳 | 客户端心跳（临时）+ 服务端主动探测 |
-| 配置中心 | 需配合 Spring Cloud Config | 内置配置中心（二合一） |
-| 推送机制 | 客户端轮询 | 长轮询 + UDP 推送 |
-| 国内生态 | 维护趋于停滞（2.x 闭源传闻） | 国内主流，持续活跃 |
-| 适用 | 只需注册发现、追求简单 | 注册发现 + 配置中心一体，需 AP/CP 灵活切换 |
+| CAP 定位 | 纯 AP | AP + CP 双模（按数据切换） |
+| 一致性协议 | Peer-to-Peer 异步复制（final consistency） | Distro（AP）/ JRaft（CP） |
+| 架构 | 去中心化对等节点，无角色区分 | 去中心化（Distro）/ Leader-Follower（JRaft） |
+| 健康检查 | 客户端心跳（30s 续约 / 90s 剔除） | 临时实例心跳 + 服务端主动探测（HTTP/TCP/MySQL） |
+| 分区时行为 | 各节点独立可写，返回可能过时的数据，恢复后对账 | 脑裂时本地读继续返回，恢复后校验补齐 |
+| 可用性保护 | 自我保护（续约率 < 85% 停止剔除） | 心跳补偿 + 本地读 + 健康检查 |
+| 客户端缓存 | 有（全部 Server 宕机仍可调用） | 有（本地缓存 + 故障转移） |
+| 配置中心 | 需配合 Spring Cloud Config / Bus | 内置（注册发现 + 配置二合一） |
+| 配置推送 | 客户端轮询 | 长轮询（HTTP）+ UDP 推送（Nacos 2.x 为 gRPC 长连接） |
+| 一致性 tunable | 不可调（固定 AP） | 可通过 `ephemeral` 按服务切换 |
+| 生态与维护 | Eureka 2.0 已停止开发（官方仓库标注 Discontinued），Spring Cloud Netflix 进入维护模式 | 国内主流，持续活跃，云原生/Dubbo/K8s 生态完整 |
+| 适用场景 | 只需注册发现、追求简单、存量系统 | 注册发现 + 配置中心一体，需 AP/CP 灵活切换 |
 
-**选型建议**：新项目优先 Nacos（功能完整、生态活跃）；存量 Eureka 系统无强需求不必强迁。
+> 说明：上表"A 有客户端缓存"两类都具备，这是注册中心类组件的普遍设计；真正的差异在"是否提供 CP 选项"和"是否内置配置中心"。
 
-### 2.5 实测：服务注册发现
+#### 2.5.2 选型决策树
+
+```text
+需要注册中心？
+├─ 只需服务发现，且已存量使用 Eureka ──────────── 保持 Eureka，无强需求不必迁移
+├─ 同时需要配置中心（不想多维护一套 Config） ──── Nacos（二合一）
+├─ 需要按服务切换 CP / AP（如部分数据强一致） ── Nacos（ephemeral 可调）
+├─ 跨机房 / 异地多活，优先可用性 ──────────────── Nacos AP（Distro）
+├─ 需要分布式协调 / 选主 / 分布式锁 ───────────── 不是注册中心的活 → ZooKeeper / etcd（CP）
+└─ 新项目、国内生态、长期演进 ─────────────────── 优先 Nacos
+```
+
+**核心结论**：注册发现的本质是"在短暂不一致与服务不可用之间选代价"，几乎总是 AP 更划算；Nacos 的价值在于"同一套系统里按数据语义选 AP 或 CP"，而 Eureka 是把 AP 做到极致的专精方案。存量 Eureka 系统若运行稳定，没有强需求不必迁移；新项目更推荐 Nacos。
+
+#### 2.5.3 常见误传纠偏
+
+| 误传 | 准确表述 | 依据 |
+|---|---|---|
+| "CAP 三选二，可放弃 P" | P 是前提；分区时只在 C/A 间选 | Gilbert-Lynch 证明 |
+| "Eureka 85% 客户端无心跳触发保护" | 续约率低于 85%（约 15% 实例失联）触发 | Netflix 官方 Wiki |
+| "AP = 完全不保证一致" | AP 保证最终一致，靠心跳/对账收敛 | Eureka / Nacos 官方 |
+| "Nacos 只能是 CP 或只能是 AP" | 按实例类型和数据语义双模切换 | Nacos 官方博客 |
+| "ZooKeeper 适合做注册中心" | ZK 是 CP， leader 选举期间写被拒绝，注册发现场景代价高 | ZAB 协议语义 |
+
+### 2.6 实测：服务注册发现
 
 `service-provider` 启动两个实例（8081、8087），连同 consumer/gateway/config-client 一起注册。通过 Nacos OpenAPI 查询实例列表（`sc-demo/output/server-full-verification.txt`）：
 
@@ -690,7 +811,7 @@ SAGA 模式（失败补偿）:    {"mode":"SAGA","status":"COMPENSATED"}
 
 ### 8.1 核心结论
 
-1. **注册发现**：CAP 取舍的本质是"短暂不一致"与"服务不可用"之间选代价。Nacos 用 AP（临时实例/Distro）保障注册发现可用，用 CP（持久实例/JRaft）保障需要强一致的数据，是更灵活的选择。
+1. **注册发现**：CAP 取舍的本质是"分区时在短暂不一致与服务不可用之间选代价"，且 P 是前提、真正的抉择只在 C/A 之间（PACELC 进一步指出正常运行时还要权衡延迟与一致性）。Eureka 把纯 AP 做到极致——无主 Peer 复制、客户端缓存、自我保护；Nacos 则在同一系统内按数据语义双模切换——临时实例走 AP（Distro），持久实例与无 DB 配置走 CP（JRaft），是更灵活的选择。详见第 2 章。
 2. **配置中心**：Spring Cloud 2022+ 用 `spring.config.import` 替代 bootstrap；生产务必配置 fail-fast，避免静默使用旧配置。
 3. **网关**：Gateway 是响应式入口；Spring Cloud 2023.x 中 `lb://` 路由需显式引入 `spring-cloud-starter-loadbalancer`（实测 503 坑）。
 4. **服务调用**：OpenFeign + LoadBalancer 是现代声明式调用的标准组合，Ribbon 已退出历史舞台。
@@ -784,11 +905,13 @@ curl 'http://127.0.0.1:8086/saga/order?failAtStep3=true'       # SAGA 补偿
 
 1. **Spring Cloud 官方文档 / 版本兼容矩阵**：https://spring.io/projects/spring-cloud — Release Train 与 Spring Boot 版本映射。
 2. **Spring Cloud Alibaba 版本说明**：https://github.com/alibaba/spring-cloud-alibaba/wiki/版本说明 — Alibaba 版本与 Nacos/Sentinel/Seata 组件版本对应关系。
-3. **Nacos 官方文档**：https://nacos.io/docs/latest/what-is-nacos/ — 服务发现与配置管理定位；https://nacos.io/blog/nacos-distro-mechanism — Distro(AP)/JRaft(CP) 协议说明。
-4. **Spring Cloud Gateway 官方文档**：https://docs.spring.io/spring-cloud-gateway/reference/ — Route/Predicate/Filter 语义。
-5. **Spring Cloud OpenFeign 官方文档**：https://docs.spring.io/spring-cloud-openfeign/reference/ — 声明式客户端与配置。
-6. **Resilience4j 官方文档**：https://resilience4j.readme.io/docs/circuitbreaker — 熔断状态机与参数语义。
-7. **Seata 官方文档**：https://seata.apache.org/zh-cn/docs/overview/what-is-seata/ — AT/TCC/SAGA 模式原理。
-8. **Maven Central**：各组件版本可用性核验（https://repo.maven.apache.org/maven2/）。
+3. **Nacos 官方文档**：https://nacos.io/docs/latest/what-is-nacos/ — 服务发现与配置管理定位；https://nacos.io/blog/nacos-distro-mechanism — Distro(AP)/JRaft(CP) 协议说明（本文 2.4 节 Distro 六大机制、1s 异步复制、脑裂本地读、配置中心 CP/AP 判定均据此，访问核验于 2026-12）。
+4. **Netflix Eureka 官方 Wiki**：https://github.com/Netflix/eureka/wiki/Eureka-at-a-glance — 30s 心跳/90s 剔除/客户端缓存；https://github.com/Netflix/eureka/wiki/Understanding-Eureka-Peer-to-Peer-Communication — Peer 复制与"clients having different views"；https://github.com/Netflix/eureka/wiki/server-self-preservation-mode — 自我保护阈值定义（本文 2.3 节纠错依据）。
+5. **CAP 定理原始论文**：Gilbert & Lynch, *Brewer's Conjecture and the Feasibility of Consistent, Available, Partition-Tolerant Web Services* (2002) — C/A/P 严格定义；PACELC 见 Daniel Abadi, *Consistency Tradeoffs in Modern Distributed Database System Design* (2012)（本文 2.2 节理论依据）。
+6. **Spring Cloud Gateway 官方文档**：https://docs.spring.io/spring-cloud-gateway/reference/ — Route/Predicate/Filter 语义。
+7. **Spring Cloud OpenFeign 官方文档**：https://docs.spring.io/spring-cloud-openfeign/reference/ — 声明式客户端与配置。
+8. **Resilience4j 官方文档**：https://resilience4j.readme.io/docs/circuitbreaker — 熔断状态机与参数语义。
+9. **Seata 官方文档**：https://seata.apache.org/zh-cn/docs/overview/what-is-seata/ — AT/TCC/SAGA 模式原理。
+10. **Maven Central**：各组件版本可用性核验（https://repo.maven.apache.org/maven2/）。
 
 > 说明：版本号、API 状态等易变化事实按本文核验时（2026-11/12）的官方文档标注；升级到更新版本时请以对应版本文档重新核验。

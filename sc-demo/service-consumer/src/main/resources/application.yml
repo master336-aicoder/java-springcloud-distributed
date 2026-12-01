@@ -1,0 +1,23 @@
+server:
+  port: ${SERVER_PORT:8082}
+
+spring:
+  application:
+    name: service-consumer
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+        ephemeral: true
+
+# OpenFeign 配置：连接超时与读取超时，避免无限等待
+spring.cloud.openfeign.client.config:
+  default:
+    connect-timeout: 2000
+    read-timeout: 3000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

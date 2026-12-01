@@ -1,0 +1,25 @@
+=== Nacos Config 动态刷新验证（服务全程未重启）===
+
+[刷新前] Nacos 上尚无 config-client.yaml，读取本地兜底配置：
+  $ curl -s http://127.0.0.1:8084/config
+  message=default-message-from-local, version=1, featureEnabled=false
+
+[发布配置] 通过 Nacos OpenAPI 写入 dataId=config-client.yaml（group=DEFAULT_GROUP）：
+  $ curl -X POST 'http://127.0.0.1:8848/nacos/v1/cs/configs' \
+      -d 'dataId=config-client.yaml' -d 'group=DEFAULT_GROUP' \
+      --data-urlencode 'content=app:
+    config:
+      message: hello-from-nacos-dynamic
+      version: "2"
+      feature:
+        enabled: true'
+  true
+
+[等待长轮询推送] sleep 3
+
+[刷新后] 再次读取（@RefreshScope Bean 已重建）：
+  $ curl -s http://127.0.0.1:8084/config
+  message=hello-from-nacos-dynamic, version=2, featureEnabled=true
+
+结论：三个配置值（message/version/featureEnabled）全部热更新，服务进程未重启，
+证明 Nacos Config 长轮询监听 + @RefreshScope 动态刷新生效。

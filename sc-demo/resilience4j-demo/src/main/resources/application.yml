@@ -1,0 +1,30 @@
+server:
+  port: ${SERVER_PORT:8085}
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      backendA:
+        slidingWindowSize: 10          # 滑动窗口 10 次调用
+        minimumNumberOfCalls: 5        # 至少 5 次才开始统计
+        failureRateThreshold: 50       # 失败率 50% 打开熔断器
+        waitDurationInOpenState: 10s   # OPEN 保持 10s 后进入 HALF_OPEN
+        permittedNumberOfCallsInHalfOpenState: 3
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+  retry:
+    instances:
+      backendA:
+        maxAttempts: 3
+        waitDuration: 200ms
+  ratelimiter:
+    instances:
+      backendA:
+        limitForPeriod: 5              # 每个刷新周期允许 5 次
+        limitRefreshPeriod: 10s
+        timeoutDuration: 0             # 超限立即降级（不等待）
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

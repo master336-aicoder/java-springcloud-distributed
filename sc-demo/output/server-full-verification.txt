@@ -1,0 +1,61 @@
+===== 1. 服务注册发现（Nacos OpenAPI）=====
+--- service-provider ---
+  实例数= 2
+    192.168.1.11 8081 healthy= True ephemeral= True
+    192.168.1.11 8087 healthy= True ephemeral= True
+--- service-consumer ---
+  实例数= 1
+    192.168.1.11 8082 healthy= True ephemeral= True
+--- api-gateway ---
+  实例数= 1
+    192.168.1.11 8083 healthy= True ephemeral= True
+--- config-client ---
+  实例数= 1
+    192.168.1.11 8084 healthy= True ephemeral= True
+
+===== 2. Feign + LoadBalancer 轮询 =====
+  #1: {"code":200,"message":"OK","data":"Hello, LB! (call#16)","servedBy":"consumer-via-feign -> 192.168.1.11:8081"}
+  #2: {"code":200,"message":"OK","data":"Hello, LB! (call#8)","servedBy":"consumer-via-feign -> 192.168.1.11:8087"}
+  #3: {"code":200,"message":"OK","data":"Hello, LB! (call#17)","servedBy":"consumer-via-feign -> 192.168.1.11:8081"}
+  #4: {"code":200,"message":"OK","data":"Hello, LB! (call#9)","servedBy":"consumer-via-feign -> 192.168.1.11:8087"}
+  #5: {"code":200,"message":"OK","data":"Hello, LB! (call#18)","servedBy":"consumer-via-feign -> 192.168.1.11:8081"}
+  #6: {"code":200,"message":"OK","data":"Hello, LB! (call#10)","servedBy":"consumer-via-feign -> 192.168.1.11:8087"}
+  #7: {"code":200,"message":"OK","data":"Hello, LB! (call#19)","servedBy":"consumer-via-feign -> 192.168.1.11:8081"}
+  #8: {"code":200,"message":"OK","data":"Hello, LB! (call#11)","servedBy":"consumer-via-feign -> 192.168.1.11:8087"}
+--- LoadBalancer choose ---
+{"allInstances":["192.168.1.11:8081","192.168.1.11:8087"],"chosen":"192.168.1.11:8081","service":"service-provider"}
+
+===== 3. Gateway lb:// 路由 + 轮询 =====
+  #1: {"code":200,"message":"OK","data":"Hello, ViaGateway! (call#12)","servedBy":"192.168.1.11:8087"}
+  #2: {"code":200,"message":"OK","data":"Hello, ViaGateway! (call#20)","servedBy":"192.168.1.11:8081"}
+  #3: {"code":200,"message":"OK","data":"Hello, ViaGateway! (call#13)","servedBy":"192.168.1.11:8087"}
+  #4: {"code":200,"message":"OK","data":"Hello, ViaGateway! (call#21)","servedBy":"192.168.1.11:8081"}
+--- 限流响应头 ---
+HTTP/1.1 200 OK
+X-RateLimit-Remaining: 15
+
+===== 4. Nacos Config 动态刷新（当前值）=====
+message=hello-from-nacos-dynamic, version=2, featureEnabled=true
+
+===== 5. 编译产物 =====
+common/target/common-1.0.0.jar
+config-client/target/config-client-1.0.0.jar
+gateway/target/gateway-1.0.0.jar
+resilience4j-demo/target/resilience4j-demo-1.0.0.jar
+seata-demo/target/seata-demo-1.0.0.jar
+service-consumer/target/service-consumer-1.0.0.jar
+service-provider/target/service-provider-1.0.0.jar
+
+===== 6. Resilience4j 熔断/限流 =====
+  flaky #1: 
+  flaky #2: 
+  flaky #3: 
+  flaky #4: 
+  flaky #5: 
+  flaky #6: 
+  limited #1: 
+  limited #2: 
+  limited #3: 
+  limited #4: 
+  limited #5: 
+  limited #6: 

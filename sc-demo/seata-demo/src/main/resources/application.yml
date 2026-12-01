@@ -1,0 +1,27 @@
+server:
+  port: ${SERVER_PORT:8086}
+
+spring:
+  application:
+    name: seata-demo
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+        ephemeral: true
+
+# Seata 客户端接入说明（生产环境启用；本示例为无 DB 语义演示，默认不强依赖 TC）
+seata:
+  enabled: ${SEATA_ENABLED:false}
+  tx-service-group: default_tx_group
+  service:
+    vgroup-mapping:
+      default_tx_group: default
+    grouplist:
+      default: ${SEATA_ADDR:127.0.0.1:8091}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

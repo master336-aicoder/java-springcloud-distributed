@@ -1,0 +1,15 @@
+# Maven 编译产物
+target/
+*.class
+
+# 日志与临时文件
+*.log
+*.pid
+*.tmp
+
+# IDE
+.idea/
+*.iml
+.classpath
+.project
+.settings/

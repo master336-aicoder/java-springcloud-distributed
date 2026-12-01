@@ -1,0 +1,32 @@
+=== 服务器环境 ===
+NAME="Kylin Linux Advanced Server"
+VERSION="V10 (Lance)"
+openjdk version "21.0.2" 2024-01-16
+
+=== 服务启动日志 ===
+2026-12-01T15:44:27.828+08:00  INFO 16106 --- [           main] o.s.b.w.embedded.tomcat.TomcatWebServer  : Tomcat started on port 8085 (http) with context path ''
+2026-12-01T15:44:27.849+08:00  INFO 16106 --- [           main] c.e.resilience.ResilienceApplication     : Started ResilienceApplication in 3.721 seconds (process running for 4.185)
+
+=== 熔断验证 ===
+连续 8 次调用 /flaky?fail=true（配置：slidingWindow=10, minCalls=5, failureRate=50%）
+  #1: FALLBACK: 下游不可用，已降级 (IllegalStateException)
+  #2: FALLBACK: 下游不可用，已降级 (IllegalStateException)
+  #3: FALLBACK: 下游不可用，已降级 (IllegalStateException)
+  #4: FALLBACK: 下游不可用，已降级 (CallNotPermittedException)
+  #5: FALLBACK: 下游不可用，已降级 (CallNotPermittedException)
+  #6: FALLBACK: 下游不可用，已降级 (CallNotPermittedException)
+  #7: FALLBACK: 下游不可用，已降级 (CallNotPermittedException)
+  #8: FALLBACK: 下游不可用，已降级 (CallNotPermittedException)
+
+=== 熔断打开后，成功请求也被降级 ===
+FALLBACK: 下游不可用，已降级 (CallNotPermittedException)
+
+=== 限流验证（配置：5次/10s）===
+  #1: 限流器内：请求被放行
+  #2: 限流器内：请求被放行
+  #3: 限流器内：请求被放行
+  #4: 限流器内：请求被放行
+  #5: 限流器内：请求被放行
+  #6: FALLBACK: 请求过于频繁 (RequestNotPermitted)
+  #7: FALLBACK: 请求过于频繁 (RequestNotPermitted)
+  #8: FALLBACK: 请求过于频繁 (RequestNotPermitted)

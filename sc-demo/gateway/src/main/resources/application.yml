@@ -1,0 +1,21 @@
+server:
+  port: ${SERVER_PORT:8083}
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+        ephemeral: true
+    gateway:
+      discovery:
+        locator:
+          enabled: false   # 已用 Java DSL 显式声明路由，关闭自动路由避免冲突
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,gateway,info

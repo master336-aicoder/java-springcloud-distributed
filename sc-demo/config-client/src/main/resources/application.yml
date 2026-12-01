@@ -1,0 +1,36 @@
+server:
+  port: ${SERVER_PORT:8084}
+
+spring:
+  application:
+    name: config-client
+  cloud:
+    nacos:
+      server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+      config:
+        namespace: public
+        file-extension: yaml
+        group: DEFAULT_GROUP
+        # 可选：配置不存在时是否快速失败。生产建议 true，避免用本地默认值静默启动
+        # fail-fast: true
+      discovery:
+        ephemeral: true
+  # Spring Cloud 2022+ 推荐方式：用 config.import 从 Nacos 拉取配置
+  # optional: 前缀表示 Nacos 不可达时应用仍可启动（演示用；生产可去掉 optional）
+  config:
+    import:
+      - optional:nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,refresh
+
+# 本地兜底配置：Nacos 未启动或 dataId 不存在时生效
+app:
+  config:
+    message: default-message-from-local
+    version: "1"
+    feature:
+      enabled: false

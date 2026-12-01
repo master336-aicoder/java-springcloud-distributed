@@ -1,0 +1,30 @@
+=== Seata AT/TCC/SAGA 三种模式验证 ===
+
+AT 模式（正常提交）:
+{"orderId":2,"status":"COMMITTED","mode":"AT"}
+TCC 模式 Confirm:
+{"mode":"TCC","status":"CONFIRMED"}
+TCC 模式 Cancel:
+{"mode":"TCC","status":"CANCELLED"}
+SAGA 模式（正常）:
+{"mode":"SAGA","status":"DONE"}
+SAGA 模式（失败触发补偿）:
+{"mode":"SAGA","status":"COMPENSATED"}
+
+=== 服务端分支事务日志（补偿顺序可验证）===
+[SAGA] 补偿: 退还库存
+[SAGA] 补偿: 取消订单
+[AT] 创建订单 orderId=2
+[AT] 扣减库存 branch
+[TCC] Try: 冻结库存、预留订单
+[TCC] Confirm: 确认扣减
+[TCC] Try: 冻结库存、预留订单
+[TCC] Cancel: 释放预留
+[SAGA] Step1: 创建订单
+[SAGA] Step2: 扣减库存
+[SAGA] Step3: 支付成功
+[SAGA] Step1: 创建订单
+[SAGA] Step2: 扣减库存
+[SAGA] Step3 失败 -> 开始补偿
+[SAGA] 补偿: 退还库存
+[SAGA] 补偿: 取消订单
